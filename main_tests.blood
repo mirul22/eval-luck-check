@@ -33,7 +33,7 @@ test "worse exits with 1" {
     assert out == r#"Passed: 6/6 -> 1/6
 Fixed:  0
 Broke:  5  Q1, Q2, Q3, Q4, Q5
-Worse: if the change did nothing, luck alone would break at least 5 of the 5 changed questions 3.13% of the time.
+Worse: luck alone would break at least 5 of the 5 changed questions 3.13% of the time.
 "#
     assert err == ""
     assert code == 1
@@ -44,7 +44,7 @@ test "better exits with 0" {
     assert out == r#"Passed: 1/6 -> 6/6
 Fixed:  5  Q1, Q2, Q3, Q4, Q5
 Broke:  0
-Better: if the change did nothing, luck alone would fix at least 5 of the 5 changed questions 3.13% of the time.
+Better: luck alone would fix at least 5 of the 5 changed questions 3.13% of the time.
 "#
     assert code == 0
 }
@@ -75,7 +75,7 @@ test "max-broken fails the run when more than that many broke" {
     assert out == r#"Passed: 3/3 -> 1/3
 Fixed:  0
 Broke:  2  Q2, Q3
-Can't tell: if the change did nothing, luck alone would break at least 2 of the 2 changed questions 25% of the time.
+Can't tell: luck alone would break at least 2 of the 2 changed questions 25% of the time.
 Failed: 2 broke, and --max-broken allows 1.
 "#
     assert code == 1
@@ -145,13 +145,13 @@ test "the demo runs print what the README shows" {
         assert demo("search-english", "multi-english")? == r#"Passed: 28/36 -> 28/36
 Fixed:  3  Q09, Q32, Q42
 Broke:  3  Q16, Q24, Q39
-Can't tell: if the change did nothing, luck alone would break at least 3 of the 6 changed questions 66% of the time.
+Can't tell: luck alone would break at least 3 of the 6 changed questions 66% of the time.
 "#
         let model = demo("llm-gpt-4.1-mini", "llm-gpt-6.3-astra")?
         assert model.starts_with("Passed: 32/36 -> 35/36\nFixed:  3  ")
-        assert model.ends_with("Can't tell: if the change did nothing, luck alone would fix at least 3 of the 3 changed questions 13% of the time.\n")
+        assert model.ends_with("Can't tell: luck alone would fix at least 3 of the 3 changed questions 13% of the time.\n")
         let titles = demo("baseline", "title-in-chunks")?
         assert titles.starts_with("Passed: 4/22 -> 17/22\nFixed:  13  ")
-        assert titles.ends_with("Better: if the change did nothing, luck alone would fix at least 13 of the 13 changed questions 0.01% of the time.\n")
+        assert titles.ends_with("Better: luck alone would fix at least 13 of the 13 changed questions 0.01% of the time.\n")
     }
 }

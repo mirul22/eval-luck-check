@@ -69,7 +69,7 @@ priv fn report(c: Comparison, max_broken: Option<u64>) -> str {
     let fixed = c.fixed.len()
     let broke = c.broke.len()
     let most = if fixed > broke { "fix at least $fixed" } else { "break at least $broke" }
-    let odds = "if the change did nothing, luck alone would $most of the ${fixed + broke} changed questions ${percent(c.luck())} of the time"
+    let odds = "luck alone would $most of the ${fixed + broke} changed questions ${percent(c.luck())} of the time"
     text.push(match c.verdict() {
         .NoChange => "No change: every question gave the same result.\n",
         .Better => "Better: $odds.\n",

@@ -11,7 +11,7 @@ $ eval-luck-check demo/search-english.jsonl demo/multi-english.jsonl --pass cita
 Passed: 28/36 -> 28/36
 Fixed:  3  Q09, Q32, Q42
 Broke:  3  Q16, Q24, Q39
-Can't tell: if the change did nothing, luck alone would break at least 3 of the 6 changed questions 66% of the time.
+Can't tell: luck alone would break at least 3 of the 6 changed questions 66% of the time.
 ```
 
 It only reads the two files. It never calls a model, so it needs no API key. It's written in [Blood](https://github.com/anomalyco/blood), a new language that is still in early pre-alpha.
