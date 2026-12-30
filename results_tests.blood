@@ -1,0 +1,67 @@
+namespace eval_luck_check
+
+/// What `read_results` says is wrong with `text`, as `line: problem`, or `""` when nothing is.
+priv fn problem_with(text: str) -> str {
+    try { let _ = read_results(text, "ok")?; "" } catch { BadInput { line, problem } => "$line: $problem" }
+}
+
+test "reads text ids and whole-number ids" {
+    let run = read_results(r#"{"id":"Q1","ok":true}
+{"ok":false,"id":2,"answer":"other fields are ignored"}
+{"id":-12345678901234567890123,"ok":true}"#, "ok")?
+    assert run.len() == 3
+    assert run.lookup("Q1") == .Some(true)
+    assert run.lookup("2") == .Some(false)
+    assert run.lookup("-12345678901234567890123") == .Some(true)
+}
+
+test "leaves out questions whose result is null or missing" {
+    let run = read_results(r#"{"id":"Q1","ok":null}
+{"id":"Q2"}
+{"id":"Q3","ok":true}"#, "ok")?
+    assert run.len() == 1
+    assert run.contains("Q3")
+}
+
+test "accepts blank lines, Windows line ends and a byte-order mark" {
+    let run = read_results("\u{feff}{\"id\":1,\"ok\":true}\r\n\r\n  \n{\"id\":2,\"ok\":false}\r\n", "ok")?
+    assert run.len() == 2
+}
+
+test "refuses a line that isn't one JSON object" {
+    for bad in ["{", "[{\"id\":1,\"ok\":true}]", "\"Q1\"", "Q1,true", "{\"id\":1,\"ok\":true} extra", "{\"id\":1,\"ok\":tru}"] {
+        let problem = problem_with("{\"id\":\"first\",\"ok\":true}\n$bad\n")
+        assert problem.starts_with("2: each line must be one JSON object, like {\"id\": \"Q1\", \"ok\": true}")
+    }
+    assert problem_with("{\"id\":1} x").ends_with("true} (expected the end of the input at byte 9)")
+}
+
+test "refuses an id that isn't text or a whole number" {
+    for bad in ["", "\"id\":1.5,", "\"id\":1e3,", "\"id\":true,", "\"id\":null,", "\"id\":\"\",", "\"id\":[1],"] {
+        assert problem_with("{$bad\"ok\":true}") == "1: \"id\" must be text or a whole number"
+    }
+}
+
+test "refuses a result that isn't true, false or null" {
+    for bad in ["1", "0", "\"true\"", "0.9", "[]", "{}"] {
+        assert problem_with("{\"id\":\"Q1\",\"ok\":$bad}") == "1: \"ok\" must be true, false or null"
+    }
+}
+
+test "refuses the same id twice, even when one has no result" {
+    assert problem_with("{\"id\":\"Q1\",\"ok\":true}\n\n{\"id\":\"Q1\",\"ok\":null}") == "3: id Q1 is already on line 1"
+    assert problem_with("{\"id\":7,\"ok\":true}\n{\"id\":\"7\",\"ok\":true}") == "2: id 7 is already on line 1"
+}
+
+test "refuses a file with no lines" {
+    assert problem_with("") == "0: the file is empty"
+    assert problem_with("\n \n") == "0: the file is empty"
+}
+
+test "refuses a field that no line has" {
+    assert problem_with("{\"id\":\"Q1\",\"okay\":true}\n{\"id\":\"Q2\"}") == "0: no line has \"ok\""
+}
+
+test "accepts a field that is null on every line" {
+    assert read_results("{\"id\":\"Q1\",\"ok\":null}", "ok")?.is_empty()
+}

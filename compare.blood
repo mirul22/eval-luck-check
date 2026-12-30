@@ -1,0 +1,97 @@
+/// Compares two runs question by question, and works out whether luck could explain the change.
+namespace eval_luck_check
+
+/// When luck is less likely than this, the verdict is better or worse instead of can't tell.
+priv const LIMIT: f64 = 0.05
+
+/// Two runs side by side. The lists hold question ids, sorted.
+pub struct Comparison {
+    /// Questions with a result in both runs. Only these are counted as passed.
+    total: u64,
+    before_passed: u64,
+    after_passed: u64,
+    fixed: Vec<str>,
+    broke: Vec<str>,
+    /// Questions with a result only in the second run.
+    added: Vec<str>,
+}
+
+/// Why two runs can't be compared.
+pub enum CantCompare {
+    /// These questions had a result in the first run and have none in the second.
+    Lost { ids: Vec<str> },
+    /// No question has a result in both runs.
+    NothingShared,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Verdict { NoChange, Better, Worse, CantTell }
+
+/// Compares two runs, each a map of question id to passed.
+pub fn compare(before: Map<str, bool>, after: Map<str, bool>) -> Comparison fails { CantCompare } {
+    let c = Comparison { total: 0, before_passed: 0, after_passed: 0, fixed: [], broke: [], added: [] }
+    let lost: Vec<str> = []
+    before.for_each { id, passed_before =>
+        match after.lookup(id) {
+            .None => lost.push(id.clone()),
+            .Some(passed_after) => {
+                c.total += 1
+                if passed_before { c.before_passed += 1 }
+                if passed_after { c.after_passed += 1 }
+                if passed_after && !passed_before { c.fixed.push(id.clone()) }
+                if passed_before && !passed_after { c.broke.push(id.clone()) }
+            },
+        }
+    }
+    after.for_each { id, _ => if !before.contains(id) { c.added.push(id.clone()) } }
+
+    lost.sort_by(by_id)
+    if !lost.is_empty() { fail .Lost { ids: lost } }
+    if c.total == 0 { fail .NothingShared }
+    c.fixed.sort_by(by_id)
+    c.broke.sort_by(by_id)
+    c.added.sort_by(by_id)
+    c
+}
+
+/// Shorter ids first, so 9 comes before 10.
+priv fn by_id(a: str, b: str) -> Ordering { a.len().cmp(b.len()).then(a.cmp(b)) }
+
+/// How often luck alone would fix or break at least this many, if the change did nothing.
+///
+/// Only questions that changed count. If the change did nothing, each is as likely to be fixed as
+/// broken, like a coin flip. This is the one-sided form of the exact McNemar test.
+pub fn Comparison.luck(c: Comparison) -> f64 {
+    let fixed = c.fixed.len()
+    let broke = c.broke.len()
+    chance(fixed + broke, std.num.max(fixed, broke))
+}
+
+pub fn Comparison.verdict(c: Comparison) -> Verdict {
+    if c.fixed.is_empty() && c.broke.is_empty() { .NoChange }
+    else if c.luck() >= LIMIT { .CantTell }
+    else if c.fixed.len() > c.broke.len() { .Better }
+    else { .Worse }
+}
+
+/// The chance of `k` or more heads in `n` fair coin flips.
+///
+/// Adds up row `n` of Pascal's triangle from its end back to `k`, then halves the sum `n` times.
+/// Halving early, whenever the sum passes 1, stops thousands of flips from overflowing. Halving a
+/// float is exact, so small counts come out exact.
+pub fn chance(n: u64, k: u64) -> f64 requires k <= n && n - k <= k {
+    let ways = 1.0
+    let sum = 1.0
+    let halvings = 0u64
+    for i in 0..n - k {
+        ways = ways * (n - i).to_f64() / (i + 1).to_f64()
+        sum += ways
+        while sum > 1.0 {
+            ways /= 2.0
+            sum /= 2.0
+            halvings += 1
+        }
+    }
+    for _ in halvings..n { sum /= 2.0 }
+    sum
+}

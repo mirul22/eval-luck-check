@@ -1,0 +1,157 @@
+namespace eval_luck_check
+
+/// One line per letter: `P` passed, `F` failed, `-` is null. Ids are Q1, Q2 and so on.
+priv fn lines_of(letters: str) -> str {
+    let text = ""
+    for i in 0..letters.len() {
+        let result = if letters.byte(i) == 'P' { "true" } else if letters.byte(i) == 'F' { "false" } else { "null" }
+        text.push("{\"id\":\"Q${i + 1}\",\"ok\":$result}\n")
+    }
+    text
+}
+
+/// Runs the program on two files held in memory. Returns the exit code, the output and the errors.
+priv fn run_on(before: str, after: str, max_broken: Option<u64>) -> (u8, str, str) fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("before.jsonl", before)?
+        std.sys.write_text("after.jsonl", after)?
+        let code = run(Args { before: "before.jsonl", after: "after.jsonl", pass: "ok", max_broken })
+        (code, std.sys.Stdio.Capture.stdout_text()?, std.sys.Stdio.Capture.stderr_text()?)
+    }
+}
+
+/// What the program prints about bad input. Fails the test unless it exits with 2 and prints no report.
+priv fn error_on(before: str, after: str) -> str fails { std.sys.IoError, std.Malformed } {
+    let (code, out, err) = run_on(before, after, .None)?
+    assert code == 2
+    assert out == ""
+    err
+}
+
+test "worse exits with 1" {
+    let (code, out, err) = run_on(lines_of("PPPPPP"), lines_of("FFFFFP"), .None)?
+    assert out == r#"Passed: 6/6 -> 1/6
+Fixed:  0
+Broke:  5  Q1, Q2, Q3, Q4, Q5
+Worse: if the change did nothing, luck alone would break at least 5 of the 5 changed questions 3.13% of the time.
+"#
+    assert err == ""
+    assert code == 1
+}
+
+test "better exits with 0" {
+    let (code, out, _) = run_on(lines_of("FFFFFP"), lines_of("PPPPPP"), .None)?
+    assert out == r#"Passed: 1/6 -> 6/6
+Fixed:  5  Q1, Q2, Q3, Q4, Q5
+Broke:  0
+Better: if the change did nothing, luck alone would fix at least 5 of the 5 changed questions 3.13% of the time.
+"#
+    assert code == 0
+}
+
+test "no change exits with 0" {
+    let (code, out, _) = run_on(lines_of("PF"), lines_of("PF"), .None)?
+    assert out == r#"Passed: 1/2 -> 1/2
+Fixed:  0
+Broke:  0
+No change: every question gave the same result.
+"#
+    assert code == 0
+}
+
+test "lists new questions without counting them" {
+    let (code, out, _) = run_on(lines_of("PF-"), lines_of("PFPP"), .None)?
+    assert out == r#"Passed: 1/2 -> 1/2
+Fixed:  0
+Broke:  0
+New:    2  Q3, Q4 (no result in the first run, so not counted)
+No change: every question gave the same result.
+"#
+    assert code == 0
+}
+
+test "max-broken fails the run when more than that many broke" {
+    let (code, out, _) = run_on(lines_of("PPP"), lines_of("PFF"), .Some(1))?
+    assert out == r#"Passed: 3/3 -> 1/3
+Fixed:  0
+Broke:  2  Q2, Q3
+Can't tell: if the change did nothing, luck alone would break at least 2 of the 2 changed questions 25% of the time.
+Failed: 2 broke, and --max-broken allows 1.
+"#
+    assert code == 1
+    assert run_on(lines_of("PPP"), lines_of("PFF"), .Some(2))?.0 == 0
+    assert run_on(lines_of("PPP"), lines_of("PFF"), .None)?.0 == 0
+}
+
+test "very small chances aren't shown as zero" {
+    assert percent(0.65625) == "66%"
+    assert percent(0.125) == "13%"
+    assert percent(0.0625) == "6.25%"
+    assert percent(1.0 / 8192.0) == "0.01%"
+    assert percent(1.0 / 16384.0) == "less than 0.01%"
+    assert percent(0.0) == "less than 0.01%"
+}
+
+test "bad input exits with 2 and names the file and line" {
+    let good = lines_of("PF")
+    assert error_on(good, "$good{\"id\":\"Q3\",\"ok\":1}\n")? == "eval-luck-check: after.jsonl:3: \"ok\" must be true, false or null\n"
+    assert error_on("", good)? == "eval-luck-check: before.jsonl: the file is empty\n"
+}
+
+test "a question that loses its result exits with 2 and is named" {
+    let err = error_on(lines_of("PPPF"), lines_of("P-P"))?
+    assert err == "eval-luck-check: after.jsonl: no result for questions that had one in before.jsonl: Q2, Q4\n"
+}
+
+test "comparing nothing exits with 2" {
+    let err = error_on(lines_of("--"), lines_of("PF"))?
+    assert err == "eval-luck-check: no question has a true or false \"ok\" in both files\n"
+}
+
+test "a missing file exits with 2" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert run(Args { before: "nope.jsonl", after: "nope.jsonl", pass: "ok", max_broken: .None }) == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "eval-luck-check: nope.jsonl: No such file or directory\n"
+    }
+}
+
+test "a file that isn't UTF-8 exits with 2" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // What `>` writes in older versions of PowerShell: UTF-16.
+        std.sys.Fs.write("before.jsonl", [0xff, 0xfe, 0x7b, 0x00, 0x7d, 0x00])?
+        assert run(Args { before: "before.jsonl", after: "before.jsonl", pass: "ok", max_broken: .None }) == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "eval-luck-check: before.jsonl: not UTF-8 text\n"
+    }
+}
+
+test "an id can't add lines or colours to the report or an error" {
+    let line = "{\"id\":\"Q1\\n\\u001b[31mBetter\",\"ok\":true}"
+    let (_, out, _) = run_on(line, line.replace("true", "false"), .None)?
+    assert out.contains("Broke:  1  Q1\\n\\x1b[31mBetter\n")
+    assert error_on(line, lines_of("P"))?.ends_with(": Q1\\n\\x1b[31mBetter\n")
+}
+
+/// Compares two of the runs in `demo`.
+priv fn demo(before: str, after: str) -> str needs { std.sys.Fs } fails { std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        let args = Args { before: "demo/$before.jsonl", after: "demo/$after.jsonl", pass: "citation_correct", max_broken: .None }
+        assert run(args) == 0
+        std.sys.Stdio.Capture.stdout_text()?
+    }
+}
+
+test "the demo runs print what the README shows" {
+    provide { std.sys.SystemFs } {
+        assert demo("search-english", "multi-english")? == r#"Passed: 28/36 -> 28/36
+Fixed:  3  Q09, Q32, Q42
+Broke:  3  Q16, Q24, Q39
+Can't tell: if the change did nothing, luck alone would break at least 3 of the 6 changed questions 66% of the time.
+"#
+        let model = demo("llm-gpt-4.1-mini", "llm-gpt-6.3-astra")?
+        assert model.starts_with("Passed: 32/36 -> 35/36\nFixed:  3  ")
+        assert model.ends_with("Can't tell: if the change did nothing, luck alone would fix at least 3 of the 3 changed questions 13% of the time.\n")
+        let titles = demo("baseline", "title-in-chunks")?
+        assert titles.starts_with("Passed: 4/22 -> 17/22\nFixed:  13  ")
+        assert titles.ends_with("Better: if the change did nothing, luck alone would fix at least 13 of the 13 changed questions 0.01% of the time.\n")
+    }
+}

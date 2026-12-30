@@ -1,0 +1,52 @@
+/// Reads a saved eval run: one JSON object per line, with an id and a true/false result.
+namespace eval_luck_check
+
+/// What is wrong with a run's text. Lines count from 1, and 0 means the whole file.
+pub struct BadInput { line: u64, problem: str }
+
+/// A map of question id to passed, for the lines of `text` whose `field` is true or false.
+///
+/// Lines where `field` is null or missing are left out, because the check doesn't apply to them.
+pub fn read_results(text: str, field: str) -> Map<str, bool> fails { BadInput } {
+    let results: Map<str, bool> = Map.new()
+    let line_of: Map<str, u64> = Map.new()
+    let has_field = false
+    let line = 0u64
+    let wanted = "each line must be one JSON object, like {\"id\": \"Q1\", \"$field\": true}"
+    for whole in std.text.lines_views(text) {
+        line += 1
+        // Windows tools often start a file with a byte-order mark, which isn't JSON.
+        let source: view str = if line == 1 && whole.starts_with("\u{feff}") { whole[3..] } else { whole }
+        if source.trim_view().is_empty() { continue }
+        let row = try { std.json.decode<std.json.Value>(source)? } catch {
+            bad => fail BadInput { line, problem: "$wanted (expected ${bad.expected} at byte ${bad.at})" },
+        }
+        if !(row is .Object { .. }) { fail BadInput { line, problem: wanted } }
+
+        let id = match row.get("id") ?? .Null {
+            .Str { value } if !value.is_empty() => value,
+            .Number { value } if is_whole(value.text) => value.text,
+            _ => fail BadInput { line, problem: "\"id\" must be text or a whole number" },
+        }
+        if line_of.lookup(id) is .Some(first) {
+            fail BadInput { line, problem: "id $id is already on line $first" }
+        }
+        line_of.insert(id.clone(), line)
+
+        let result = try { row.get(field)? } catch { NotFound => continue }
+        has_field = true
+        match result {
+            .Bool { value } => results.insert(id, value),
+            .Null => {},
+            _ => fail BadInput { line, problem: "\"$field\" must be true, false or null" },
+        }
+    }
+    if line_of.is_empty() { fail BadInput { line: 0, problem: "the file is empty" } }
+    if !has_field { fail BadInput { line: 0, problem: "no line has \"$field\"" } }
+    results
+}
+
+/// Whether a JSON number is written without a decimal point or an exponent.
+priv fn is_whole(number: str) -> bool {
+    !number.contains(".") && !number.contains("e") && !number.contains("E")
+}

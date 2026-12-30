@@ -1,0 +1,8 @@
+/// Compares two saved AI eval runs, question by question.
+Package {
+    name: "eval-luck-check"
+    version: "0.1.0"
+    entry: "eval_luck_check.main"
+    toolchain: "0.0.28"
+    caps: [.Env, .Fs, .Stdio]
+}

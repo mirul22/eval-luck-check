@@ -1,0 +1,91 @@
+/// The command line, the report and the exit code.
+namespace eval_luck_check
+
+/// Compare two saved eval runs, question by question: what broke, and could the change be luck?
+@derive(cli.Command)
+@cli.Command(
+    name: "eval-luck-check",
+    version: "0.1.0",
+    after_help: "Exit codes:\n  0  better, no change, or can't tell\n  1  worse, or more than --max-broken questions broke\n  2  bad input",
+)
+pub struct Args {
+    @cli.Command(positional: true, help: "The run before your change: one JSON object per line, each with an id")
+    before: str,
+    @cli.Command(positional: true, help: "The run after your change")
+    after: str,
+    @cli.Command(value_name: "FIELD", help: "The field that is true when a question passed and false when it failed")
+    pass: str,
+    @cli.Command(value_name: "N", help: "Also fail when more than N questions broke")
+    max_broken: Option<u64>,
+}
+
+/// A problem with one of the files, ready to print.
+priv struct BadFile { message: str }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    cli.run_as<Args>("", "") { args => run(args) }
+}
+
+/// Compares the two files, prints the report and returns the exit code.
+pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let Args { before, after, pass, max_broken } = args
+    try {
+        let c = compare(load(before, pass)?, load(after, pass)?)?
+        std.sys.Stdio.write_out(report(c, max_broken))?
+        if c.verdict() == Verdict.Worse || broke_too_many(c, max_broken) { 1 } else { 0 }
+    } catch {
+        BadFile { message } => refuse(message),
+        CantCompare.Lost { ids } => refuse("$after: no result for questions that had one in $before: ${std.text.join(ids, ", ")}"),
+        CantCompare.NothingShared => refuse("no question has a true or false \"$pass\" in both files"),
+        std.sys.IoError { kind, path } => refuse("$path: $kind"),
+    }
+}
+
+/// Prints an error and returns the exit code for it.
+priv fn refuse(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("eval-luck-check: ${std.text.escape_term_hazards(message)}")
+    2
+}
+
+/// Reads the run saved at `path`.
+priv fn load(path: str, field: str) -> Map<str, bool> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    try { read_results(std.sys.Fs.read_text(path)?, field)? } catch {
+        BadInput { line, problem } => fail BadFile { message: if line == 0 { "$path: $problem" } else { "$path:$line: $problem" } },
+        std.Malformed { .. } => fail BadFile { message: "$path: not UTF-8 text" },
+        _ => ?,
+    }
+}
+
+priv fn broke_too_many(c: Comparison, max_broken: Option<u64>) -> bool {
+    match max_broken { .Some(max) => c.broke.len() > max, .None => false }
+}
+
+priv fn report(c: Comparison, max_broken: Option<u64>) -> str {
+    let text = "Passed: ${c.before_passed}/${c.total} -> ${c.after_passed}/${c.total}\n"
+    text.push("Fixed:  ${ids_line(c.fixed)}\n")
+    text.push("Broke:  ${ids_line(c.broke)}\n")
+    if !c.added.is_empty() { text.push("New:    ${ids_line(c.added)} (no result in the first run, so not counted)\n") }
+
+    let fixed = c.fixed.len()
+    let broke = c.broke.len()
+    let most = if fixed > broke { "fix at least $fixed" } else { "break at least $broke" }
+    let odds = "if the change did nothing, luck alone would $most of the ${fixed + broke} changed questions ${percent(c.luck())} of the time"
+    text.push(match c.verdict() {
+        .NoChange => "No change: every question gave the same result.\n",
+        .Better => "Better: $odds.\n",
+        .Worse => "Worse: $odds.\n",
+        .CantTell => "Can't tell: $odds.\n",
+    })
+    if broke_too_many(c, max_broken) { text.push("Failed: ${c.broke.len()} broke, and --max-broken allows ${max_broken ?? 0}.\n") }
+    text
+}
+
+/// How many ids there are, then the ids. An id can't break out of its line.
+priv fn ids_line(ids: Vec<str>) -> str {
+    if ids.is_empty() { "0" } else { "${ids.len()}  ${std.text.escape_term_hazards(std.text.join(ids, ", "))}" }
+}
+
+priv fn percent(chance: f64) -> str {
+    if chance < 0.0001 { "less than 0.01%" }
+    else { "${std.text.fmt_f64_fixed(chance * 100.0, if chance < 0.1 { 2 } else { 0 })}%" }
+}
